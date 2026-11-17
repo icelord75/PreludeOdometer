@@ -946,47 +946,48 @@ void buildSetupLine()
                 sprintf(value, "R%u\"", TIRE_RIM_ARRAY[cfg.tireRim]);
                 break;
         case 3:
-                label = "NeedleDay";
+                label = "NeedlDay";
                 sprintf(value, "%u", cfg.needleUndimmed);
                 break;
         case 4:
-                label = "NeedleNght";
+                label = "NeedlNht";
                 sprintf(value, "%u", cfg.needleDimmed);
                 break;
         case 5:
-                label = "DisplayDay";
+                label = "DsplyDay";
                 sprintf(value, "%u", cfg.displayUndimmed);
                 break;
         case 6:
-                label = "DisplayNght";
+                label = "DsplyNht";
                 sprintf(value, "%u", cfg.displayDimmed);
                 break;
         case 7:
-                label = "IndigloDay";
+                label = "IndglDay";
                 sprintf(value, "%u", cfg.indigloUndimmed);
                 break;
         case 8:
-                label = "IndigloNght";
+                label = "IndglNht";
                 sprintf(value, "%u", cfg.indigloDimmed);
                 break;
         case 9:
-                label = "NominalRPM";
+                label = "NrmalRPM";
                 sprintf(value, "%u", cfg.nominalRpm);
                 break;
         case 10:
-                label = "MotrHourLmt";
+                label = "HoursLmt";
                 sprintf(value, "%u", cfg.motorHoursLimit);
                 break;
         case 11:
-                label = "LeadingZero";
+                label = "LeadZero";
                 strcpy(value, cfg.leadingZero ? "On" : "Off");
                 break;
         case 12:
-                label = "VSS pls/rev";
+                label = "VSS PPR";
                 sprintf(value, "%u", cfg.vssPpr);
                 break;
         }
-        snprintf(line, sizeof(line), "%-11s%5s", label, value);
+        // left 8 chars - tachometer display, right 8 chars - speedometer display
+        snprintf(line, sizeof(line), "%-8s%8s", label, value);
 }
 
 void updateDisplay(bool alertPhase)

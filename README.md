@@ -6,10 +6,21 @@
 
 Dot matrix LED display replacement for the mechanical odometer of the **Honda Prelude IV**.
 
-Two Avago HCMS-297x displays (16 characters) show the total mileage together with
-one of the secondary values: trip A, trip B, motor hours or outside temperature.
+Two 8-character Avago HCMS-297x displays are built into the instrument cluster:
+the one in the tachometer shows the total mileage, the one in the speedometer shows
+trip A, trip B, motor hours or outside temperature.
 The controller also drives the needle LEDs and the electroluminescent (Indiglo)
 cluster illumination with separate day/night levels.
+
+[![Instrument cluster with LED odometer](docs/images/cluster.jpg)](https://www.youtube.com/watch?v=CyNxM1pS85o)
+
+▶️ **[Watch the video](https://www.youtube.com/watch?v=CyNxM1pS85o)**
+
+| Start-up logo | Trip A | Setup menu |
+|:---:|:---:|:---:|
+| ![Logo](docs/images/logo.jpg) | ![Trip A](docs/images/trip.jpg) | ![Setup](docs/images/setup.jpg) |
+
+<sub>Photos are taken from the video, recorded with an earlier firmware version (setup item names differ slightly).</sub>
 
 ## Features
 
@@ -25,12 +36,13 @@ cluster illumination with separate day/night levels.
 ## Display
 
 ```
- total km  mode value
-┌────────┬─┬───────┐
-│  123456│A│ 1234.5│   A / B  – trip, km
-│  123456│M│  150.5│   M      – motor hours
-│  123456│T│-12.3°C│   T      – outside temperature
-└────────┴─┴───────┘
+   tachometer       speedometer
+  ┌──────────┐   ┌─┬───────────┐
+  │    123456│   │A│   1234.5  │   A / B – trip, km
+  │    123456│   │M│    150.5  │   M     – motor hours
+  │    123456│   │T│  -12.3°C  │   T     – outside temperature
+  └──────────┘   └─┴───────────┘
+   total, km      mode  value
 ```
 
 `FRAM ERR` in the total field means the FRAM chip does not answer; distance is still
@@ -49,20 +61,21 @@ counted in RAM and added once the FRAM is back.
 
 | # | Item | Range | Default |
 |---|------|-------|---------|
-| 0 | Tire width | 165 … 305 mm | 205 |
-| 1 | Tire aspect ratio | 25 … 85 % | 55 |
-| 2 | Rim | R13 … R22 | R15 |
-| 3 | Needle day | 1 … 255, step 16 | 255 |
-| 4 | Needle night | 1 … 255, step 16 | 127 |
-| 5 | Display day | 1 … 15 | 15 |
-| 6 | Display night | 1 … 15 | 10 |
-| 7 | Indiglo day | 1 … 255, step 16 | 255 |
-| 8 | Indiglo night | 1 … 255, step 16 | 127 |
-| 9 | Nominal RPM (1 h at this RPM = 1 motor hour) | 1000 … 6000, step 200 | 2000 |
-| 10 | Motor hours limit | 10 … 1000 h, step 10 | 200 |
-| 11 | Leading zero | On / Off | Off |
-| 12 | VSS pulses per wheel revolution | 1 … 32 | 4 |
+| 0 | `Tires` width | 165 … 305 mm | 205 |
+| 1 | `Tires` aspect ratio | 25 … 85 % | 55 |
+| 2 | `Tires` rim | R13 … R22 | R15 |
+| 3 | `NeedlDay` needle, day | 1 … 255, step 16 | 255 |
+| 4 | `NeedlNht` needle, night | 1 … 255, step 16 | 127 |
+| 5 | `DsplyDay` display, day | 1 … 15 | 15 |
+| 6 | `DsplyNht` display, night | 1 … 15 | 10 |
+| 7 | `IndglDay` Indiglo, day | 1 … 255, step 16 | 255 |
+| 8 | `IndglNht` Indiglo, night | 1 … 255, step 16 | 127 |
+| 9 | `NrmalRPM` nominal RPM (1 h at this RPM = 1 motor hour) | 1000 … 6000, step 200 | 2000 |
+| 10 | `HoursLmt` motor hours limit | 10 … 1000 h, step 10 | 200 |
+| 11 | `LeadZero` leading zeros | On / Off | Off |
+| 12 | `VSS PPR` VSS pulses per wheel revolution | 1 … 32 | 4 |
 
+The item name is shown on the tachometer display, the value on the speedometer display.
 Brightness items are previewed live while they are being adjusted.
 
 ### Calibration
