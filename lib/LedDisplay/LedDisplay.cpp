@@ -50,18 +50,18 @@ LedDisplay::LedDisplay(uint8_t _dataPin,
 	this->clockPin = _clockPin;        			// the display's clock pin
 	this->chipEnable = _chipEnable;       		// the display's chip enable pin
 	this->resetPin = _resetPin;         		// the display's reset pin
-	this->displayLength = _displayLength;    	// number of bytes needed to pad the string
-	this->cursorPos = 0;						// position of the cursor in the display
-
 	// do not allow a long multiple display to use more than LEDDISPLAY_MAXCHARS
 	if (_displayLength > LEDDISPLAY_MAXCHARS) {
 		_displayLength = LEDDISPLAY_MAXCHARS;
 	}
+	this->displayLength = _displayLength;    	// number of bytes needed to pad the string
+	this->cursorPos = 0;						// position of the cursor in the display
 
 	// fill stringBuffer with spaces, and a trailing 0:
-	for (unsigned int i = 0; i < sizeof(stringBuffer); i++) {
+	for (unsigned int i = 0; i < sizeof(stringBuffer) - 1; i++) {
 		stringBuffer[i] = ' ';
 	}
+	stringBuffer[sizeof(stringBuffer) - 1] = '\0';
 	
 	this->setString(stringBuffer);				// give displayString a default buffer
 }
@@ -172,6 +172,25 @@ void LedDisplay::write(uint8_t b) {
 #endif
 }
 
+/*
+ * 	write a buffer to the display at the cursor position.
+ *  The dot register is sent to the display only once.
+ */
+size_t LedDisplay::write(const uint8_t *buffer, size_t size) {
+	size_t n = 0;
+	while (size-- && cursorPos >= 0 && cursorPos < displayLength) {
+		writeCharacter(*buffer, cursorPos);
+		if (this->displayString == stringBuffer && cursorPos < LEDDISPLAY_MAXCHARS) {
+			stringBuffer[cursorPos] = *buffer;
+		}
+		cursorPos++;
+		buffer++;
+		n++;
+	}
+	if (n) loadDotRegister();
+	return n;
+}
+
 
 /*
  * 	Scroll the displayString across the display.  left = -1, right = +1
@@ -241,7 +260,7 @@ int LedDisplay::stringLength() {
 void LedDisplay::setBrightness(uint8_t bright)
 {
 	// set the brightness:
-	loadControlRegister(B01110000 + bright);
+	loadControlRegister(B01110000 + (bright & B00001111));
 }
 
 
@@ -254,10 +273,13 @@ void LedDisplay::writeCharacter(char whatCharacter, byte whatPosition) {
   // calculate the starting position in the array.
   // every character has 5 columns made of 8 bits:
   byte thisPosition =  whatPosition * 5;
+  // font has only characters 0x20..0x7F, show a space for everything else:
+  uint8_t c = (uint8_t)whatCharacter;
+  if (c < 0x20 || c > 0x7F) c = ' ';
 
   // copy the appropriate bits into the dot register array:
   for (int i = 0; i < 5; i++) {
-    dotRegister[thisPosition+i] = (pgm_read_byte(&Font5x7[((whatCharacter - 0x20) * 5) + i]));
+    dotRegister[thisPosition+i] = (pgm_read_byte(&Font5x7[((c - 0x20) * 5) + i]));
   }
 }
 

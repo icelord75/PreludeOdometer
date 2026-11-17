@@ -75,6 +75,8 @@ class LedDisplay : public Print {
 #else
 	virtual void write(uint8_t b);		// write a character to the display and advance cursor
 #endif
+	// write a whole string and send it to the display once (instead of once per character)
+	virtual size_t write(const uint8_t *buffer, size_t size);
 	using Print::write;
 
 	void setString(const char* _stringToDisplay);	// set the displayString variable
