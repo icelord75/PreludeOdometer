@@ -102,9 +102,10 @@ Fuel is calculated from the open time of one injector (cylinder 1):
 > `InjFlow` by `pump / displayed`.
 
 Injector input (A1) is active LOW: the injector wire is at +12 V when closed and is
-pulled to ground by the ECU while open. Use a divider with a clamp, e.g. 10 kΩ in
-series, 4.7 kΩ to GND and a 5.1 V zener to GND (the flyback spike reaches ~60 V).
-For an inverting optocoupler set `INJ_ACTIVE_LOW` to `0`.
+pulled to ground by the ECU while open. It needs one extra wire from ECU pin A1 and a
+small divider with a clamp (10 kΩ at the tap, 6.8 kΩ and a 5.1 V zener to GND).
+See **[docs/fuel-wiring.md](docs/fuel-wiring.md)** for the circuit, routing through the
+boards, checks and calibration.
 
 ## Hardware
 

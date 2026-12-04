@@ -81,10 +81,10 @@ const uint8_t TIRE_RIM_ARRAY[] = {13, 14, 15, 16, 17, 18, 19, 20, 21, 22};
 //
 // ASSUMPTIONS (not verified in the car yet):
 //  * One injector control wire (cylinder 1, ECU side) is connected to A1
-//    through a divider and clamp, e.g. 10k in series, 4.7k to GND and a
-//    5.1V zener to GND. The wire is at +12V when the injector is closed and
-//    is pulled to GND by the ECU while it is open, so the input is
-//    active LOW. Set INJ_ACTIVE_LOW to 0 for an inverting optocoupler.
+//    through a divider and clamp: 10k in series at the tap point, 6.8k and
+//    a 5.1V zener to GND (see docs/fuel-wiring.md). The wire is at +12V
+//    when the injector is closed and is pulled to GND by the ECU while it
+//    is open, so the input is active LOW. Set INJ_ACTIVE_LOW to 0 for an inverting optocoupler.
 //  * Injection is sequential (one shot per injector per engine cycle), so
 //    the whole engine uses INJ_COUNT times the fuel of the measured injector.
 //  * Fuel = (pulse width - dead time) x static flow. Flow and dead time are
