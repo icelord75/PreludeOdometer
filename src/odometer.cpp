@@ -22,7 +22,7 @@
    // LED Reg <- • 5   O  A4 • -> FRAM SDA
    // LED Clk <- • 6      A3 •
    //  LED En <- • 7   N  A2 •
-   // LED RST -> • 8   A  A1 •
+   // LED RST -> • 8   A  A1 • <- INJECTOR (see "Fuel consumption" below)
    //  Needle <- • 9   N  A0 • <- DIMMING
    // Indiglo <- • 10  O Arf •
    //   Setup -> • 11    3V3 •
@@ -32,8 +32,6 @@
 
 // TODO
 //   racelogic bum edition )))
-//   longterm l/100km
-//   instant l/100km
 
 //#define DEBUG
 
@@ -56,7 +54,9 @@ OneWire ds(13); // DS1820 Temperature sensor
 #define TRIP_B 1
 #define MOTOR_HOUR 2
 #define OUTSIDE_TEMP 3
-#define MAX_SHOW 3
+#define FUEL_INSTANT 4
+#define FUEL_AVERAGE 5
+#define MAX_SHOW 5
 
 // ---------------------------------------------------------------------------
 // Tires. Default tire size 205/55R15
@@ -75,6 +75,36 @@ const uint8_t TIRE_RIM_ARRAY[] = {13, 14, 15, 16, 17, 18, 19, 20, 21, 22};
 
 // RPM signal pulses per crankshaft revolution
 #define RPM_PPR 4
+
+// ---------------------------------------------------------------------------
+// Fuel consumption
+//
+// ASSUMPTIONS (not verified in the car yet):
+//  * One injector control wire (cylinder 1, ECU side) is connected to A1
+//    through a divider and clamp, e.g. 10k in series, 4.7k to GND and a
+//    5.1V zener to GND. The wire is at +12V when the injector is closed and
+//    is pulled to GND by the ECU while it is open, so the input is
+//    active LOW. Set INJ_ACTIVE_LOW to 0 for an inverting optocoupler.
+//  * Injection is sequential (one shot per injector per engine cycle), so
+//    the whole engine uses INJ_COUNT times the fuel of the measured injector.
+//  * Fuel = (pulse width - dead time) x static flow. Flow and dead time are
+//    set in the setup menu. Stock H22A injector flow is quoted as 310 or
+//    345 cc/min depending on the source; calibrate on a full-tank fill-up.
+#define INJ_PIN 15 // A1 (PC1, PCINT9)
+#define INJ_ACTIVE_LOW 1
+#define INJ_COUNT 4
+#define INJ_MIN_PULSE 200UL   // us, shorter pulses are noise / flyback ringing
+#define INJ_MAX_PULSE 50000UL // us, longer means stuck signal
+#define INJ_FLOW_DEFAULT 345 // cc/min at rated pressure
+#define INJ_FLOW_MIN 100
+#define INJ_FLOW_MAX 1000
+#define INJ_FLOW_STEP 5
+#define INJ_DEAD_DEFAULT 1000 // us, injector opening delay at ~14V
+#define INJ_DEAD_MAX 2000
+#define INJ_DEAD_STEP 50
+#define FUEL_WINDOW 1000      // ms, instant consumption averaging window
+#define FUEL_MIN_SPEED 5      // km/h, below it instant shows l/h
+#define FUEL_AVG_MIN_DIST 100 // m, before it average is not shown
 
 // ---------------------------------------------------------------------------
 // Illumination
@@ -142,8 +172,11 @@ LedDisplay myDisplay = LedDisplay(LED_dataPin, LED_registerSelect, LED_clockPin,
 #define COUNTERS_SLOT1 96
 #define CONFIG_SLOT0 128
 #define CONFIG_SLOT1 160
+#define FUEL_SLOT0 208 // 200..201 belong to the old firmware
+#define FUEL_SLOT1 224
 #define COUNTERS_MAGIC 0xA5
 #define CONFIG_MAGIC 0x5B
+#define FUEL_MAGIC 0x3C
 
 #define TRIP_WRAP_M 10000000UL     // A/B trip up to 9999.9 km
 #define TOTAL_DISPLAY_WRAP 100000000UL // 8 digits on display
@@ -159,31 +192,55 @@ struct __attribute__((packed)) Counters
         uint8_t crc;
 };
 
+#define CONFIG_FIELDS              \
+        uint8_t magic;             \
+        uint32_t seq;              \
+        uint8_t tireWidth;         \
+        uint8_t tireSide;          \
+        uint8_t tireRim;           \
+        uint8_t needleDimmed;      \
+        uint8_t needleUndimmed;    \
+        uint8_t displayDimmed;     \
+        uint8_t displayUndimmed;   \
+        uint8_t indigloDimmed;     \
+        uint8_t indigloUndimmed;   \
+        uint16_t nominalRpm;       \
+        uint16_t motorHoursLimit;  \
+        uint8_t leadingZero;       \
+        uint8_t currentShow;       \
+        uint8_t vssPpr;
+
+// config record of the firmware before fuel consumption, upgraded on load
+struct __attribute__((packed)) ConfigV1
+{
+        CONFIG_FIELDS
+        uint8_t crc;
+};
+
 struct __attribute__((packed)) Config
+{
+        CONFIG_FIELDS
+        uint16_t injFlow;   // cc/min
+        uint16_t injDeadUs; // us
+        uint8_t crc;
+};
+
+// long-term (average) consumption, reset by the user
+struct __attribute__((packed)) Fuel
 {
         uint8_t magic;
         uint32_t seq;
-        uint8_t tireWidth;
-        uint8_t tireSide;
-        uint8_t tireRim;
-        uint8_t needleDimmed;
-        uint8_t needleUndimmed;
-        uint8_t displayDimmed;
-        uint8_t displayUndimmed;
-        uint8_t indigloDimmed;
-        uint8_t indigloUndimmed;
-        uint16_t nominalRpm;
-        uint16_t motorHoursLimit;
-        uint8_t leadingZero;
-        uint8_t currentShow;
-        uint8_t vssPpr;
+        uint32_t fuel_ml; // fuel used since reset
+        uint32_t dist_m;  // distance since reset
         uint8_t crc;
 };
 
 Counters cnt;
 Config cfg;
+Fuel fuel;
 bool storageLoaded = false;
 bool countersDirty = false;
+bool fuelDirty = false;
 unsigned long lastSave = 0;
 unsigned long lastStorageTry = 0;
 
@@ -191,6 +248,7 @@ unsigned long lastStorageTry = 0;
 #define RESET_A 1
 #define RESET_B 2
 #define RESET_M 4
+#define RESET_F 8
 uint8_t pendingResets = 0;
 
 // ---------------------------------------------------------------------------
@@ -200,6 +258,22 @@ volatile uint16_t RPM_COUNT = 0;
 float LENPERPULSE = 0;     // meters
 float distRemainder = 0;   // meters, < 1
 float motorRemainder = 0;  // seconds, < 1
+
+// Injector (changed in ISR)
+volatile uint32_t INJ_US = 0;      // effective open time (minus dead time), us
+volatile uint16_t injDeadUs = INJ_DEAD_DEFAULT;
+volatile unsigned long injStart = 0;
+volatile bool injOpen = false;
+float mlPerUs = 0;                 // engine fuel per effective us of one injector
+float fuelRemainder = 0;           // ml, < 1
+
+// Instant consumption
+unsigned long fuelWindowStart = 0;
+float windowFuel = 0; // ml
+float windowDist = 0; // m
+bool instValid = false;
+bool instMoving = false;
+uint16_t instTenths = 0; // 0.1 l/100km when moving, 0.1 l/h when standing
 
 #ifdef DEBUG
 unsigned long rpmWindowStart = 0;
@@ -227,7 +301,7 @@ unsigned long tempSearchTime = 0;
 #define DISPLAY_SETUP 1
 uint8_t DISPLAY_MODE = DISPLAY_TRIP;
 uint8_t SETUP_POS = 0;
-#define CONFIG_POS_MAX 12
+#define CONFIG_POS_MAX 14
 
 char line[LED_displayLength + 1];
 char lastLine[LED_displayLength + 1];
@@ -264,6 +338,38 @@ void VSS() // VSS signal interrupt
 void RPM() // RPM signal interrupt
 {
         RPM_COUNT++;
+}
+
+// Pin change interrupt for A0..A5, only A1 (injector) is enabled
+ISR(PCINT1_vect)
+{
+        unsigned long now = micros();
+        bool active = (PINC & _BV(PC1)) ? !INJ_ACTIVE_LOW : INJ_ACTIVE_LOW;
+        if (active)
+        {
+                if (!injOpen)
+                {
+                        injStart = now;
+                        injOpen = true;
+                }
+        }
+        else if (injOpen)
+        {
+                injOpen = false;
+                uint32_t w = now - injStart;
+                if (w >= INJ_MIN_PULSE && w <= INJ_MAX_PULSE && w > injDeadUs)
+                        INJ_US += w - injDeadUs;
+        }
+}
+
+void CalcFuel()
+{
+        // cc/min -> ml/us, times injectors in the engine
+        mlPerUs = cfg.injFlow / 60.0e6 * INJ_COUNT;
+        ATOMIC_BLOCK(ATOMIC_RESTORESTATE)
+        {
+                injDeadUs = cfg.injDeadUs;
+        }
 }
 
 void CalcTire()
@@ -323,6 +429,8 @@ void setDefaultConfig(Config &c)
         c.leadingZero = 0;
         c.currentShow = TRIP_A;
         c.vssPpr = VSS_PPR_DEFAULT;
+        c.injFlow = INJ_FLOW_DEFAULT;
+        c.injDeadUs = INJ_DEAD_DEFAULT;
 }
 
 // fix possible eeprom errata, same limits as in setup menu
@@ -356,6 +464,10 @@ void validateConfig(Config &c)
                 c.currentShow = TRIP_A;
         if (c.vssPpr < 1 || c.vssPpr > VSS_PPR_MAX)
                 c.vssPpr = VSS_PPR_DEFAULT;
+        if (c.injFlow < INJ_FLOW_MIN || c.injFlow > INJ_FLOW_MAX)
+                c.injFlow = INJ_FLOW_DEFAULT;
+        if (c.injDeadUs > INJ_DEAD_MAX)
+                c.injDeadUs = INJ_DEAD_DEFAULT;
 }
 
 #define SLOT_OK 0
@@ -474,8 +586,11 @@ void saveConfig()
 
 void saveCounters()
 {
-        if (storageLoaded && saveRecord(COUNTERS_SLOT0, COUNTERS_SLOT1, COUNTERS_MAGIC, cnt))
+        if (storageLoaded && countersDirty &&
+            saveRecord(COUNTERS_SLOT0, COUNTERS_SLOT1, COUNTERS_MAGIC, cnt))
                 countersDirty = false;
+        if (storageLoaded && fuelDirty && saveRecord(FUEL_SLOT0, FUEL_SLOT1, FUEL_MAGIC, fuel))
+                fuelDirty = false;
         lastSave = millis();
 }
 
@@ -485,36 +600,68 @@ bool tryLoadStorage()
 {
         Counters c;
         Config k;
+        Fuel f;
+        bool configUpgraded = false;
         uint8_t rc = loadRecord(COUNTERS_SLOT0, COUNTERS_SLOT1, COUNTERS_MAGIC, c);
         if (rc == SLOT_IO_ERROR)
                 return false;
         uint8_t rk = loadRecord(CONFIG_SLOT0, CONFIG_SLOT1, CONFIG_MAGIC, k);
         if (rk == SLOT_IO_ERROR)
                 return false;
+        if (rk == SLOT_INVALID)
+        {
+                // config written by the firmware before fuel consumption?
+                ConfigV1 v1;
+                uint8_t r1 = loadRecord(CONFIG_SLOT0, CONFIG_SLOT1, CONFIG_MAGIC, v1);
+                if (r1 == SLOT_IO_ERROR)
+                        return false;
+                if (r1 == SLOT_OK)
+                {
+                        memcpy(&k, &v1, sizeof(v1) - 1); // same layout without crc
+                        k.injFlow = INJ_FLOW_DEFAULT;
+                        k.injDeadUs = INJ_DEAD_DEFAULT;
+                        rk = SLOT_OK;
+                        configUpgraded = true;
+                }
+        }
+        uint8_t rf = loadRecord(FUEL_SLOT0, FUEL_SLOT1, FUEL_MAGIC, f);
+        if (rf == SLOT_IO_ERROR)
+                return false;
         if (rc == SLOT_INVALID && !migrateCounters(c))
                 return false;
         if (rk == SLOT_INVALID && !migrateConfig(k))
                 return false;
+        if (rf == SLOT_INVALID)
+                memset(&f, 0, sizeof(f)); // first start: average from zero
         validateConfig(k);
 
         c.total_m += cnt.total_m;
         c.tripA_m = (pendingResets & RESET_A) ? cnt.tripA_m : (c.tripA_m + cnt.tripA_m) % TRIP_WRAP_M;
         c.tripB_m = (pendingResets & RESET_B) ? cnt.tripB_m : (c.tripB_m + cnt.tripB_m) % TRIP_WRAP_M;
         c.motor_s = (pendingResets & RESET_M) ? cnt.motor_s : c.motor_s + cnt.motor_s;
+        f.fuel_ml = (pendingResets & RESET_F) ? fuel.fuel_ml : f.fuel_ml + fuel.fuel_ml;
+        f.dist_m = (pendingResets & RESET_F) ? fuel.dist_m : f.dist_m + fuel.dist_m;
         pendingResets = 0;
 
+        bool migrated = (rk == SLOT_INVALID || configUpgraded);
         cnt = c;
         cfg = k;
+        fuel = f;
         storageLoaded = true;
         CalcTire();
-        if (rk == SLOT_INVALID)
+        CalcFuel();
+        if (migrated)
                 saveConfig();
+        countersDirty = true;
+        fuelDirty = true;
         saveCounters();
 #ifdef DEBUG
         Serial.print("FRAM loaded, counters ");
         Serial.print(rc == SLOT_OK ? "OK" : "migrated");
         Serial.print(", config ");
-        Serial.println(rk == SLOT_OK ? "OK" : "migrated");
+        Serial.print(configUpgraded ? "upgraded" : (rk == SLOT_OK ? "OK" : "migrated"));
+        Serial.print(", fuel ");
+        Serial.println(rf == SLOT_OK ? "OK" : "new");
 #endif
         return true;
 }
@@ -642,7 +789,53 @@ void addDistance(uint32_t m)
         cnt.total_m += m;
         cnt.tripA_m = (cnt.tripA_m + m) % TRIP_WRAP_M;
         cnt.tripB_m = (cnt.tripB_m + m) % TRIP_WRAP_M;
+        fuel.dist_m += m;
         countersDirty = true;
+        fuelDirty = true;
+}
+
+void updateFuel(uint16_t vss)
+{
+        uint32_t us;
+        ATOMIC_BLOCK(ATOMIC_RESTORESTATE)
+        {
+                us = INJ_US;
+                INJ_US = 0;
+        }
+
+        float ml = us * mlPerUs;
+        if (ml > 0)
+        {
+                fuelRemainder += ml;
+                if (fuelRemainder >= 1)
+                {
+                        uint32_t whole = (uint32_t)fuelRemainder;
+                        fuelRemainder -= whole;
+                        fuel.fuel_ml += whole;
+                        fuelDirty = true;
+                }
+        }
+        windowFuel += ml;
+        windowDist += vss * LENPERPULSE;
+
+        unsigned long dt = millis() - fuelWindowStart;
+        if (dt < FUEL_WINDOW)
+                return;
+
+        float kmh = windowDist / dt * 3600; // m/ms -> km/h
+        float v;
+        instMoving = kmh >= FUEL_MIN_SPEED;
+        if (instMoving)
+                v = windowFuel * 100 / windowDist; // ml/m * 100 == l/100km
+        else
+                v = windowFuel * 3600 / dt;        // ml/ms -> l/h
+        v = v * 10 + 0.5;
+        instTenths = v > 999 ? 999 : (uint16_t)v;
+        instValid = true;
+
+        windowFuel = 0;
+        windowDist = 0;
+        fuelWindowStart += dt;
 }
 
 void updateCounters()
@@ -655,6 +848,8 @@ void updateCounters()
                 rpm = RPM_COUNT;
                 RPM_COUNT = 0;
         }
+
+        updateFuel(vss);
 
         if (vss)
         {
@@ -691,7 +886,7 @@ void updateCounters()
         }
 #endif
 
-        if (countersDirty && (millis() - lastSave >= SAVE_INTERVAL))
+        if ((countersDirty || fuelDirty) && (millis() - lastSave >= SAVE_INTERVAL))
                 saveCounters();
 }
 
@@ -788,6 +983,16 @@ void setupIncrement()
                 if (++cfg.vssPpr > VSS_PPR_MAX)
                         cfg.vssPpr = 1;
                 break;
+        case 13:
+                cfg.injFlow += INJ_FLOW_STEP;
+                if (cfg.injFlow > INJ_FLOW_MAX)
+                        cfg.injFlow = INJ_FLOW_MIN;
+                break;
+        case 14:
+                cfg.injDeadUs += INJ_DEAD_STEP;
+                if (cfg.injDeadUs > INJ_DEAD_MAX)
+                        cfg.injDeadUs = 0;
+                break;
         }
 }
 
@@ -814,10 +1019,17 @@ void resetCurrent()
                 motorRemainder = 0;
                 pendingResets |= RESET_M;
                 break;
+        case FUEL_AVERAGE:
+                fuel.fuel_ml = 0;
+                fuel.dist_m = 0;
+                fuelRemainder = 0;
+                pendingResets |= RESET_F;
+                break;
         default:
                 return;
         }
         countersDirty = true;
+        fuelDirty = true;
         if (storageLoaded)
                 pendingResets = 0;
 }
@@ -840,6 +1052,7 @@ void handleButtons()
                         validateConfig(cfg);
                         saveConfig();
                         CalcTire(); // Recalc circumference size
+                        CalcFuel();
                 }
                 return;
         }
@@ -852,7 +1065,7 @@ void handleButtons()
                         Serial.println("MODE CHANGE");
 #endif
                         if (++cfg.currentShow > MAX_SHOW)
-                                cfg.currentShow = TRIP_A; // A/B/H/T
+                                cfg.currentShow = TRIP_A; // A/B/M/T/I/F
                         saveConfig();
                 }
                 else if (me == EV_LONG)
@@ -876,6 +1089,15 @@ void formatTenths(char *out, uint32_t tenths)
         if (tenths > 999999UL)
                 tenths = 999999UL;
         sprintf(out, "%5lu.%u", tenths / 10, (unsigned)(tenths % 10));
+}
+
+// 7 chars: "   nn.n", "   --.-" when not known yet
+void formatConsumption(char *out, bool valid, uint16_t tenths)
+{
+        if (!valid)
+                strcpy(out, "   --.-");
+        else
+                sprintf(out, "%5u.%u", tenths / 10, tenths % 10);
 }
 
 void buildTripLine(bool alertPhase)
@@ -919,6 +1141,24 @@ void buildTripLine(bool alertPhase)
                 value[6] = 'C';
                 value[7] = '\0';
                 break;
+        case FUEL_INSTANT:
+                letter = 'I';
+                if (instValid && !instMoving)
+                {
+                        uint16_t t = instTenths < 999 ? instTenths : 999;
+                        snprintf(value, sizeof(value), "%2u.%uL/h", t / 10, t % 10);
+                }
+                else
+                        formatConsumption(value, instValid, instTenths);
+                break;
+        case FUEL_AVERAGE:
+        {
+                letter = 'F';
+                bool valid = fuel.dist_m >= FUEL_AVG_MIN_DIST;
+                uint32_t t = valid ? (uint32_t)((fuel.fuel_ml * 1000.0) / fuel.dist_m + 0.5) : 0;
+                formatConsumption(value, valid, t > 999 ? 999 : t);
+                break;
+        }
         default:
                 letter = 'A';
                 formatTenths(value, cnt.tripA_m / 100);
@@ -984,6 +1224,14 @@ void buildSetupLine()
         case 12:
                 label = "VSS PPR";
                 sprintf(value, "%u", cfg.vssPpr);
+                break;
+        case 13:
+                label = "InjFlow";
+                sprintf(value, "%ucc", cfg.injFlow);
+                break;
+        case 14:
+                label = "InjDead";
+                sprintf(value, "%uus", cfg.injDeadUs);
                 break;
         }
         // left 8 chars - tachometer display, right 8 chars - speedometer display
@@ -1055,10 +1303,12 @@ void setup()
         pinMode(SETUP_PIN, INPUT_PULLUP);
         pinMode(VSS_PIN, INPUT_PULLUP);
         pinMode(RPM_PIN, INPUT_PULLUP);
+        pinMode(INJ_PIN, INPUT); // driven by the external divider
 
         // config & counters
         memset(&cnt, 0, sizeof(cnt));
         memset(&cfg, 0, sizeof(cfg));
+        memset(&fuel, 0, sizeof(fuel));
         setDefaultConfig(cfg);
         for (uint8_t i = 0; i < 3 && !storageLoaded; i++)
         {
@@ -1067,7 +1317,10 @@ void setup()
         }
         lastStorageTry = millis();
         if (!storageLoaded)
+        {
                 CalcTire();
+                CalcFuel();
+        }
 #ifdef DEBUG
         Serial.print("TOTAL m: ");
         Serial.print(cnt.total_m);
@@ -1084,6 +1337,10 @@ void setup()
 
         attachInterrupt(digitalPinToInterrupt(VSS_PIN), VSS, RISING);  // positive triggering
         attachInterrupt(digitalPinToInterrupt(RPM_PIN), RPM, FALLING); // negative triggering
+        PCMSK1 |= _BV(PCINT9); // A1 injector, both edges
+        PCIFR = _BV(PCIF1);
+        PCICR |= _BV(PCIE1);
+        fuelWindowStart = millis();
 
         // logo with fade in to the current day/night levels
         bool dimmed = (digitalRead(DIMPIN) == HIGH);
@@ -1142,7 +1399,11 @@ void loop()
                 Serial.print(" M:");
                 Serial.print(cnt.motor_s);
                 Serial.print(" TEMP:");
-                Serial.println(tempTenths);
+                Serial.print(tempTenths);
+                Serial.print(" FUEL ml:");
+                Serial.print(fuel.fuel_ml);
+                Serial.print(" INST:");
+                Serial.println(instTenths);
         }
 #endif
 }
