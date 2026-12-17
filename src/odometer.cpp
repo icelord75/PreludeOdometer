@@ -44,6 +44,10 @@
 #include <FM24.h>
 #include <OneWire.h> // platformio lib install "OneWire"
 
+#ifndef FW_VERSION
+#define FW_VERSION "dev"
+#endif
+
 #define disk1 0x50 // page of FM24C
 
 OneWire ds(13); // DS1820 Temperature sensor
@@ -73,8 +77,9 @@ const uint8_t TIRE_RIM_ARRAY[] = {13, 14, 15, 16, 17, 18, 19, 20, 21, 22};
 #define VSS_PPR_DEFAULT 4
 #define VSS_PPR_MAX 32
 
-// RPM signal pulses per crankshaft revolution
-#define RPM_PPR 4
+// RPM (tachometer) signal pulses per crankshaft revolution:
+// 4-cylinder engine, one pulse per ignition spark = 2 pulses per revolution
+#define RPM_PPR 2
 
 // ---------------------------------------------------------------------------
 // Fuel consumption
@@ -1291,7 +1296,7 @@ void updateLight(bool alertPhase)
 void setup()
 {
         Serial.begin(115200);
-        Serial.print("\n\nAb0VE-TECH\nHonda Prelude Odometer\n\n");
+        Serial.print("\n\nAb0VE-TECH\nHonda Prelude Odometer v" FW_VERSION "\n\n");
 
         twi_start();
         myDisplay.begin();
