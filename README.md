@@ -2,13 +2,13 @@
 
 [![Build](https://github.com/icelord75/PreludeOdometer/actions/workflows/build.yml/badge.svg)](https://github.com/icelord75/PreludeOdometer/actions/workflows/build.yml)
 [![PlatformIO](https://img.shields.io/badge/PlatformIO-atmelavr-orange)](https://platformio.org/)
-[![License: GPL](https://img.shields.io/badge/license-GPL-blue)](LICENSE)
+[![License: LGPL v3](https://img.shields.io/badge/license-LGPL%20v3-blue)](LICENSE)
 
 Dot matrix LED display replacement for the mechanical odometer of the **Honda Prelude IV**.
 
 Two 8-character Avago HCMS-297x displays are built into the instrument cluster:
 the one in the tachometer shows the total mileage, the one in the speedometer shows
-trip A, trip B, motor hours or outside temperature.
+trip A, trip B, motor hours, outside temperature or fuel consumption.
 The controller also drives the needle LEDs and the electroluminescent (Indiglo)
 cluster illumination with separate day/night levels.
 
@@ -152,13 +152,14 @@ CRC‑8, so a power loss during a write always leaves the previous valid copy.
 
 | Address | Content |
 |---------|---------|
-| 0 … 37, 200 | Old firmware data (read once for migration, never written) |
+| 0 … 37, 200 … 201 | Old firmware data (read once for migration, never written) |
 | 64 / 96 | Counters, slot 0 / 1 |
 | 128 / 160 | Settings, slot 0 / 1 |
+| 208 / 224 | Average fuel consumption (fuel, distance), slot 0 / 1 |
 
 On the first start the values of the old firmware (float km / hours) are migrated
 automatically.
 
 ## License
 
-**PreludeOdometer** is available under the GPL License, see [LICENSE](LICENSE).
+**PreludeOdometer** is available under the GNU LGPL v3 license, see [LICENSE](LICENSE).

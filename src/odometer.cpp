@@ -180,7 +180,8 @@ LedDisplay myDisplay = LedDisplay(LED_dataPin, LED_registerSelect, LED_clockPin,
 #define FUEL_SLOT0 208 // 200..201 belong to the old firmware
 #define FUEL_SLOT1 224
 #define COUNTERS_MAGIC 0xA5
-#define CONFIG_MAGIC 0x5B
+#define CONFIG_MAGIC_OLD 0x5B // up to 1.0.1, both layouts: with and without injector fields
+#define CONFIG_MAGIC 0x5C
 #define FUEL_MAGIC 0x3C
 
 #define TRIP_WRAP_M 10000000UL     // A/B trip up to 9999.9 km
@@ -245,6 +246,7 @@ Config cfg;
 Fuel fuel;
 bool storageLoaded = false;
 bool countersDirty = false;
+bool configDirty = false; // config not written yet, retried from the main loop
 bool fuelDirty = false;
 unsigned long lastSave = 0;
 unsigned long lastStorageTry = 0;
@@ -577,6 +579,8 @@ bool migrateConfig(Config &c)
         ok &= FM24C_read(disk1, 36, &c.indigloUndimmed, 1);
         ok &= FM24C_read(disk1, 200, &c.currentShow, 1);
         c.vssPpr = VSS_PPR_DEFAULT; // was hardcoded
+        c.injFlow = INJ_FLOW_DEFAULT; // did not exist
+        c.injDeadUs = INJ_DEAD_DEFAULT;
         if (!ok)
                 return false;
         validateConfig(c);
@@ -586,7 +590,32 @@ bool migrateConfig(Config &c)
 void saveConfig()
 {
         if (storageLoaded)
-                saveRecord(CONFIG_SLOT0, CONFIG_SLOT1, CONFIG_MAGIC, cfg);
+                configDirty = !saveRecord(CONFIG_SLOT0, CONFIG_SLOT1, CONFIG_MAGIC, cfg);
+}
+
+// Config written by firmware up to 1.0.1. Both layouts have the same magic, and
+// a short record followed by zero bytes also passes the CRC check of the long
+// one, so the short layout wins unless the long record is really newer.
+uint8_t loadOldConfig(Config &c)
+{
+        ConfigV1 v1;
+        uint8_t r2 = loadRecord(CONFIG_SLOT0, CONFIG_SLOT1, CONFIG_MAGIC_OLD, c);
+        if (r2 == SLOT_IO_ERROR)
+                return r2;
+        uint8_t r1 = loadRecord(CONFIG_SLOT0, CONFIG_SLOT1, CONFIG_MAGIC_OLD, v1);
+        if (r1 == SLOT_IO_ERROR)
+                return r1;
+        if (r1 == SLOT_OK && (r2 != SLOT_OK || (int32_t)(v1.seq - c.seq) >= 0))
+        {
+                memcpy(&c, &v1, sizeof(v1) - 1); // same layout without crc
+                c.injFlow = INJ_FLOW_DEFAULT;
+                c.injDeadUs = INJ_DEAD_DEFAULT;
+                return SLOT_OK;
+        }
+        // 1.0.1 and older could store 0 here by mistake instead of the default
+        if (r2 == SLOT_OK && c.injDeadUs == 0)
+                c.injDeadUs = INJ_DEAD_DEFAULT;
+        return r2;
 }
 
 void saveCounters()
@@ -615,19 +644,10 @@ bool tryLoadStorage()
                 return false;
         if (rk == SLOT_INVALID)
         {
-                // config written by the firmware before fuel consumption?
-                ConfigV1 v1;
-                uint8_t r1 = loadRecord(CONFIG_SLOT0, CONFIG_SLOT1, CONFIG_MAGIC, v1);
-                if (r1 == SLOT_IO_ERROR)
+                rk = loadOldConfig(k);
+                if (rk == SLOT_IO_ERROR)
                         return false;
-                if (r1 == SLOT_OK)
-                {
-                        memcpy(&k, &v1, sizeof(v1) - 1); // same layout without crc
-                        k.injFlow = INJ_FLOW_DEFAULT;
-                        k.injDeadUs = INJ_DEAD_DEFAULT;
-                        rk = SLOT_OK;
-                        configUpgraded = true;
-                }
+                configUpgraded = (rk == SLOT_OK);
         }
         uint8_t rf = loadRecord(FUEL_SLOT0, FUEL_SLOT1, FUEL_MAGIC, f);
         if (rf == SLOT_IO_ERROR)
@@ -891,8 +911,12 @@ void updateCounters()
         }
 #endif
 
-        if ((countersDirty || fuelDirty) && (millis() - lastSave >= SAVE_INTERVAL))
+        if ((countersDirty || fuelDirty || configDirty) && (millis() - lastSave >= SAVE_INTERVAL))
+        {
+                if (configDirty && DISPLAY_MODE == DISPLAY_TRIP) // not a half-edited one
+                        saveConfig();
                 saveCounters();
+        }
 }
 
 // ---------------------------------------------------------------------------
